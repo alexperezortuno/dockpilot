@@ -1863,18 +1863,19 @@ impl App {
         self.input_buffer.clear();
         self.input_prompt.clear();
 
-        if value.is_empty()
-            && !matches!(
-                action.as_ref(),
-                Some(
-                    PendingAction::ContainerFilter
-                        | PendingAction::ImageFilter
-                        | PendingAction::NetworkFilter
-                        | PendingAction::VolumeFilter
-                        | PendingAction::LogFilter,
-                )
+        let allow_empty = matches!(
+            action.as_ref(),
+            Some(
+                PendingAction::ContainerFilter
+                    | PendingAction::ImageFilter
+                    | PendingAction::NetworkFilter
+                    | PendingAction::VolumeFilter
+                    | PendingAction::LogFilter
+                    | PendingAction::ImageSave,
             )
-        {
+        ) || (matches!(action.as_ref(), Some(PendingAction::ImageSave)) && self.pending_image_save.is_some());
+
+        if value.is_empty() && !allow_empty {
             self.push_output("[input cancelled: empty value]");
             return None;
         }
