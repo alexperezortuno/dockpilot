@@ -312,6 +312,7 @@ pub struct App {
     refresh_failures: HashMap<String, u32>,
     pub exec: Option<exec::ExecView>,
     pub(crate) pending_unified_export: Option<(String, bool, bool)>,
+    pub(crate) pending_image_save: Option<String>,
     dirty: bool,
 }
 
@@ -455,6 +456,7 @@ impl App {
             refresh_failures: HashMap::new(),
             exec: None,
             pending_unified_export: None,
+            pending_image_save: None,
             dirty: true,
         };
 
@@ -1861,18 +1863,19 @@ impl App {
         self.input_buffer.clear();
         self.input_prompt.clear();
 
-        if value.is_empty()
-            && !matches!(
-                action.as_ref(),
-                Some(
-                    PendingAction::ContainerFilter
-                        | PendingAction::ImageFilter
-                        | PendingAction::NetworkFilter
-                        | PendingAction::VolumeFilter
-                        | PendingAction::LogFilter,
-                )
+        let allow_empty = matches!(
+            action.as_ref(),
+            Some(
+                PendingAction::ContainerFilter
+                    | PendingAction::ImageFilter
+                    | PendingAction::NetworkFilter
+                    | PendingAction::VolumeFilter
+                    | PendingAction::LogFilter
+                    | PendingAction::ImageSave,
             )
-        {
+        ) || (matches!(action.as_ref(), Some(PendingAction::ImageSave)) && self.pending_image_save.is_some());
+
+        if value.is_empty() && !allow_empty {
             self.push_output("[input cancelled: empty value]");
             return None;
         }
@@ -2002,12 +2005,29 @@ impl App {
             PendingAction::ImagePull => {
                 self.execute_mutating_command(CommandSpec::new("docker").args(["pull"]).arg(value))
             }
-            PendingAction::ImageSave => self.execute_mutating_command(
-                CommandSpec::new("docker")
-                    .args(["save"])
-                    .arg(value)
-                    .stdout_file("image.tar"),
-            ),
+            PendingAction::ImageSave => {
+                let (image, output) = if let Some(img) = self.pending_image_save.take() {
+                    let out = if value.trim().is_empty() {
+                        img.replace(['/', ':'], "_") + ".tar"
+                    } else {
+                        value.trim().to_string()
+                    };
+                    (img, out)
+                } else {
+                    match value.split_once('|') {
+                        Some((i, o)) => (i.trim().to_string(), o.trim().to_string()),
+                        None => {
+                            self.push_output("[image save] use: image|path.tar");
+                            return None;
+                        }
+                    }
+                };
+                self.execute_mutating_command(
+                    CommandSpec::new("docker")
+                        .args(["save", "-o", &output])
+                        .arg(image),
+                )
+            }
             PendingAction::ImageLoad => {
                 // value = path to the tar file, defaults to image.tar
                 self.execute_mutating_command(
@@ -2251,7 +2271,27 @@ impl App {
             }
             ImageAction::Push => self.start_input("Image to push (tag):", PendingAction::ImagePush),
             ImageAction::Pull => self.start_input("Image to pull:", PendingAction::ImagePull),
-            ImageAction::Save => self.start_input("Image to save:", PendingAction::ImageSave),
+            ImageAction::Save => {
+                let images = self.filtered_images();
+                let selected = self
+                    .image_table_state
+                    .selected()
+                    .and_then(|i| images.get(i))
+                    .map(|img| img.id.clone());
+                if let Some(img_id) = selected {
+                    self.pending_image_save = Some(img_id.clone());
+                    let default_out = img_id.replace(['/', ':'], "_") + ".tar";
+                    self.start_input(
+                        &format!("Output path (default: {}):", default_out),
+                        PendingAction::ImageSave,
+                    )
+                } else {
+                    self.start_input(
+                        "Image and output (image|path.tar):",
+                        PendingAction::ImageSave,
+                    )
+                }
+            }
             ImageAction::Load => {
                 self.start_input("Tar path (e.g. image.tar):", PendingAction::ImageLoad)
             }
