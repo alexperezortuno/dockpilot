@@ -52,6 +52,7 @@ impl CommandSpec {
         self
     }
 
+    #[allow(dead_code)]
     pub fn stdout_file(mut self, path: impl Into<PathBuf>) -> Self {
         self.stdout_path = Some(path.into());
         self
